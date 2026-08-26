@@ -17,6 +17,49 @@ export function b2bOrder () {
   return ({ body }: Request, res: Response, next: NextFunction) => {
     if (utils.isChallengeEnabled(challenges.rceChallenge) || utils.isChallengeEnabled(challenges.rceOccupyChallenge)) {
       const orderLinesData = body.orderLinesData || ''
+
+      // Attempt to parse as JSON first (safe, non-executable data)
+      let isSafeJson = false
+      try {
+        JSON.parse(orderLinesData)
+        isSafeJson = true
+      } catch (e) {
+        // Not valid JSON, must validate as a safe JavaScript expression
+      }
+
+      if (!isSafeJson) {
+        const dangerousPatterns = [
+          /constructor/i,
+          /prototype/i,
+          /__proto__/i,
+          /getPrototypeOf/i,
+          /Reflect/i,
+          /Proxy/i,
+          /process/i,
+          /require/i,
+          /child_process/i,
+          /exec/i,
+          /spawn/i,
+          /Function/i,
+          /eval/i,
+          /fromCharCode/i,
+          /fromCodePoint/i,
+          /source/i,
+          /concat/i,
+          /charAt/i,
+          /\\/,
+          /'/,
+          /"/,
+          /`/
+        ]
+
+        const isDangerous = dangerousPatterns.some(pattern => pattern.test(orderLinesData))
+        if (isDangerous) {
+          res.status(400).json({ error: 'Blocked: Security violation' })
+          return
+        }
+      }
+
       try {
         const sandbox = { safeEval, orderLinesData }
         vm.createContext(sandbox)
