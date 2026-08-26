@@ -21,6 +21,63 @@ function favicon () {
   return utils.extractFilename(config.get('application.favicon'))
 }
 
+function isSafeExpression (code: string): boolean {
+  if (!code) return false
+
+  // 1. Block dangerous keywords/identifiers completely (case insensitive)
+  const forbiddenKeywords = [
+    'global', 'process', 'require', 'module', 'child_process', 'exec', 'spawn', 'fork',
+    'eval', 'function', 'constructor', 'prototype', '__proto__', 'this', 'window', 'document',
+    'fs', 'path', 'os', 'metadata', 'env', 'mainmodule', 'get', 'set', 'define', 'property',
+    'import', 'export', 'arguments', 'caller', 'reflect', 'proxy', 'symbol', 'object',
+    'string', 'number', 'array', 'regexp', 'error', 'promise', 'await'
+  ]
+  const lowerCode = code.toLowerCase()
+  for (const keyword of forbiddenKeywords) {
+    if (lowerCode.includes(keyword)) {
+      return false
+    }
+  }
+
+  // 2. Block bracket notation (which can bypass dot notation checks, e.g. foo['bar'])
+  if (code.includes('[') || code.includes(']')) {
+    return false
+  }
+
+  // 3. Block any dots except those surrounded by digits (decimal numbers, e.g. 3.14)
+  const dotMatches = code.match(/\./g)
+  if (dotMatches) {
+    const safeDotRegex = /\d\.\d/g
+    const matchedDotsCount = (code.match(safeDotRegex) ?? []).length
+    if (matchedDotsCount !== dotMatches.length) {
+      return false
+    }
+  }
+
+  // 4. Block function calls or method invocation:
+  // Any word/identifier followed by an open parenthesis or backtick: E.g., foo(, foo `, etc.
+  if (/\w+\s*\(/.test(code) || /\w+\s*`/.test(code)) {
+    return false
+  }
+
+  // 5. Block backticks completely to prevent tagged template injection
+  if (code.includes('`')) {
+    return false
+  }
+
+  // 6. Block object creation / braces to prevent arbitrary JS blocks/objects
+  if (code.includes('{') || code.includes('}')) {
+    return false
+  }
+
+  // 7. Block backslashes to prevent unicode or hex escape sequence bypasses
+  if (code.includes('\\')) {
+    return false
+  }
+
+  return true
+}
+
 export function getUserProfile () {
   return async (req: Request, res: Response, next: NextFunction) => {
     let template: string
@@ -55,10 +112,10 @@ export function getUserProfile () {
       req.app.locals.abused_ssti_bug = true
       const code = username?.substring(2, username.length - 1)
       try {
-        if (!code) {
-          throw new Error('Username is null')
+        if (!code || !isSafeExpression(code)) {
+          throw new Error('Unsafe or empty expression')
         }
-        username = eval(code) // eslint-disable-line no-eval
+        username = String(eval(code)) // eslint-disable-line no-eval
       } catch (err) {
         username = '\\' + username
       }
